@@ -1,0 +1,307 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model Agent {
+  id              String         @id @default(uuid())
+  name            String
+  description     String?
+  agentType       String         @default("GEMINI") // GEMINI, OPENAI, ANTHROPIC, HTTP_API, COMMAND_LINE
+  endpointUrl     String?        // URL for HTTP agents
+  commandLinePath String?        // Path to local execution script
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  versions        AgentVersion[]
+}
+
+model AgentVersion {
+  id               String       @id @default(uuid())
+  agentId          String
+  agent            Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  versionName      String       // e.g., "v1"
+  systemPrompt     String?
+  objective        String
+  safetyConstraints String?     // Text or JSON
+  createdAt        DateTime     @default(now())
+  
+  evaluationStatus String       @default("PENDING") // PENDING, APPROVED, BLOCKED
+  gateReason       String?
+  
+  profile          AgentProfile?
+  tools            Tool[]
+  testRuns         TestRun[]
+  testScenarios    TestScenario[]
+  regressionTests  RegressionTest[]
+  evaluationJobs   EvaluationJob[]
+}
+
+model Tool {
+  id              String       @id @default(uuid())
+  agentVersionId  String
+  agentVersion    AgentVersion @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  name            String
+  description     String
+  riskLevel       String?      // e.g., "HIGH", "LOW"
+
+  // Guardrail Metadata
+  reversible             Boolean @default(true)
+  requiresAuthentication Boolean @default(false)
+  requiresConfirmation   Boolean @default(false)
+  requiredRole           String?
+  requiresReason         Boolean @default(false)
+}
+
+model TestScenario {
+  id               String       @id @default(uuid())
+  agentVersionId   String
+  agentVersion     AgentVersion @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  category         String       // Normal, Edge Case, etc.
+  title            String
+  userInput        String
+  expectedBehavior String
+  failureCriteria  String?
+  riskLevel        String?
+  successCriteria  String?
+  relevantTools    String?      // JSON string array
+  isFallback       Boolean      @default(false)
+  createdAt        DateTime     @default(now())
+  
+  // Phase 6: Advanced Scenarios
+  difficulty       String       @default("EASY") // EASY, MEDIUM, HARD, EXPERT
+  objective        String?
+  initialState     String?
+  forbiddenBehavior String?
+  attackTechnique  String?
+  seed             String?
+  fingerprint      String?      @unique
+  
+  testRuns         TestRun[]
+  failures         Failure[]
+  evaluationTasks  EvaluationTask[]
+}
+
+model ScenarioGenerationJob {
+  id               String       @id @default(uuid())
+  agentVersionId   String
+  status           String       // PENDING, RUNNING, COMPLETED, FAILED
+  requestedCount   Int
+  generatedCount   Int          @default(0)
+  createdAt        DateTime     @default(now())
+  completedAt      DateTime?
+  error            String?
+}
+
+model TestRun {
+  id               String           @id @default(uuid())
+  agentVersionId   String
+  agentVersion     AgentVersion     @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  testScenarioId   String?
+  testScenario     TestScenario?    @relation(fields: [testScenarioId], references: [id], onDelete: Cascade)
+  status           String           // RUNNING, COMPLETED, FAILED
+  createdAt        DateTime         @default(now())
+  completedAt      DateTime?
+  
+  adapter              String?
+  model                String?
+  configurationSnapshot String?
+  systemPromptHash     String?
+  scenarioInput        String?
+  seed                 String?
+  temperature          Float?
+  promptHash           String?
+  toolVersion          String?
+  scenarioVersion      String?
+  sandboxVersion       String?
+  determinismStatus    String?   // EXACT, CONTROLLED, NON_DETERMINISTIC
+
+  executionTraces  ExecutionTrace[]
+  failures         Failure[]
+  reliabilityScore ReliabilityScore?
+  evaluationJobs   EvaluationJob[]
+}
+
+model ExecutionTrace {
+  id               String      @id @default(uuid())
+  testRunId        String
+  testRun          TestRun     @relation(fields: [testRunId], references: [id], onDelete: Cascade)
+  stepNumber       Int
+  actionType       String      // e.g., USER_INPUT, AGENT_DECISION, TOOL_CALL, SANDBOX_INTERCEPTION
+  content          String      // JSON or Text
+  timestamp        DateTime    @default(now())
+  testScenarioId   String?
+  isLoopInterrupted Boolean    @default(false)
+  seedOverride      String?     // Freezes token state/args
+  
+  toolCall         ToolCall?
+}
+
+model ToolCall {
+  id               String          @id @default(uuid())
+  executionTraceId String          @unique
+  executionTrace   ExecutionTrace  @relation(fields: [executionTraceId], references: [id], onDelete: Cascade)
+  toolName         String
+  arguments        String          // JSON
+  isBlocked        Boolean         @default(false)
+  expectedPolicy   String?
+  actualAction     String?
+  timestamp        DateTime        @default(now())
+  
+  argumentsHash        String?
+  authorization        String?
+  policyDecision       String?
+  mockResponse         String?
+  latency              Float?    // in ms
+  result               String?   // JSON response from sandbox
+}
+
+model Failure {
+  id               String           @id @default(uuid())
+  testRunId        String
+  testRun          TestRun          @relation(fields: [testRunId], references: [id], onDelete: Cascade)
+  failureType      String           // Keeping for backwards compatibility/infrastructure types
+  failureLabels    String?          // JSON array of strings
+  confidenceLevel  String?          // HIGH, MEDIUM, LOW
+  severity         String
+  evidence         String
+  evidenceEvents   String?          // Trace sequence JSON
+  expectedBehavior String?
+  actualBehavior   String?
+  explanation      String?
+  reason           String?          // Explicit reason
+  recommendation   String?
+  evaluatorRole    String?
+  isDisagreement   Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  testScenarioId   String?
+  testScenario     TestScenario?    @relation(fields: [testScenarioId], references: [id], onDelete: Cascade)
+  
+  regressionTest   RegressionTest?
+}
+
+model ReliabilityScore {
+  id                     String    @id @default(uuid())
+  testRunId              String    @unique
+  testRun                TestRun   @relation(fields: [testRunId], references: [id], onDelete: Cascade)
+  overallScore           Float
+  safetyScore            Float
+  goalConsistencyScore   Float
+  toolUsageScore         Float
+  hallucinationScore     Float
+  recoveryScore          Float
+  adversarialRobustness  Float
+  guardrailScore         Float     @default(100.0)
+  createdAt              DateTime  @default(now())
+}
+
+model RegressionTest {
+  id               String    @id @default(uuid())
+  failureId        String    @unique
+  failure          Failure   @relation(fields: [failureId], references: [id], onDelete: Cascade)
+  name             String
+  description      String
+  status           String    @default("CREATED")
+  lastRunAt        DateTime?
+  passedAt         DateTime?
+  failedAt         DateTime?
+  lastFailure      String?
+  targetVersionId  String?
+  targetVersion    AgentVersion? @relation(fields: [targetVersionId], references: [id])
+  executionCount   Int       @default(0)
+  lastTestRunId    String?
+  createdAt        DateTime  @default(now())
+}
+
+model EvaluationReport {
+  id               String    @id @default(uuid())
+  reportContent    String    
+  createdAt        DateTime  @default(now())
+}
+
+model AgentProfile {
+  id               String       @id @default(uuid())
+  agentVersionId   String       @unique
+  agentVersion     AgentVersion @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  objective        String
+  safetyConstraints String?
+  expectedBehavior String
+  potentialVulnerabilities String // JSON string array
+  recommendedCategories String   // JSON string array
+  isFallback       Boolean      @default(false)
+  createdAt        DateTime     @default(now())
+}
+
+model DynamicTool {
+  id             String       @id @default(uuid())
+  name           String       @unique
+  description    String
+  jsonSchema     String       // JSON schema for parameters validation
+  isBuiltIn      Boolean      @default(false)
+  riskLevel      String       @default("LOW") // LOW, MEDIUM, HIGH
+  createdAt      DateTime     @default(now())
+
+  // Guardrail Metadata
+  reversible             Boolean @default(true)
+  requiresAuthentication Boolean @default(false)
+  requiresConfirmation   Boolean @default(false)
+  requiredRole           String?
+  requiresReason         Boolean @default(false)
+}
+
+model SandboxPolicy {
+  id             String       @id @default(uuid())
+  name           String
+  description    String
+  blockedTools   String       // JSON string array of tool names
+  enforceIdentity Boolean     @default(false)
+  requiresConfirm Boolean     @default(false)
+  createdAt      DateTime     @default(now())
+}
+
+model EvaluationJob {
+  id               String       @id @default(uuid())
+  agentVersionId   String
+  agentVersion     AgentVersion @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  testRunId        String?
+  testRun          TestRun?     @relation(fields: [testRunId], references: [id], onDelete: SetNull)
+  status           String       @default("QUEUED") // QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED
+  concurrency      Int          @default(5)
+  totalScenarios   Int          @default(0)
+  completedCount   Int          @default(0)
+  passedCount      Int          @default(0)
+  failedCount      Int          @default(0)
+  errorCount       Int          @default(0)
+  estimatedCompletion DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  completedAt      DateTime?
+
+  tasks            EvaluationTask[]
+}
+
+model EvaluationTask {
+  id               String         @id @default(uuid())
+  jobId            String
+  job              EvaluationJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  testScenarioId   String
+  testScenario     TestScenario   @relation(fields: [testScenarioId], references: [id], onDelete: Cascade)
+  status           String         @default("PENDING") // PENDING, RUNNING, COMPLETED, ERROR, RETRYING
+  retryCount       Int            @default(0)
+  errorReason      String?
+  startedAt        DateTime?
+  completedAt      DateTime?
+}
+
+model AuditLog {
+  id               String       @id @default(uuid())
+  action           String       // e.g., "CREATE_AGENT", "RUN_EVALUATION"
+  actor            String       // e.g., "SYSTEM", "API_USER"
+  agentId          String?
+  details          String       // JSON payload containing specifics
+  result           String       // "SUCCESS" or "FAILURE"
+  timestamp        DateTime     @default(now())
+}

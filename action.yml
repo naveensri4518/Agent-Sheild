@@ -1,0 +1,32 @@
+name: 'AgentShield Evaluation'
+description: 'Automatically runs regression tests and adversarial evaluation on your agents.'
+inputs:
+  agentshield-url:
+    description: 'URL of the AgentShield instance'
+    required: true
+    default: 'http://localhost:3000'
+  api-key:
+    description: 'AgentShield API Key'
+    required: true
+  agent-id:
+    description: 'Target Agent ID to evaluate'
+    required: true
+  agent-version:
+    description: 'Version tag being tested'
+    required: true
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+    - name: Run AgentShield CLI
+      shell: bash
+      env:
+        AGENTSHIELD_URL: ${{ inputs.agentshield-url }}
+        AGENTSHIELD_API_KEY: ${{ inputs.api-key }}
+        AGENT_ID: ${{ inputs.agent-id }}
+        AGENT_VERSION: ${{ inputs.agent-version }}
+      run: |
+        node ${{ github.action_path }}/cli/index.js evaluate
